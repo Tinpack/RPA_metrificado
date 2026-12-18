@@ -28,6 +28,7 @@ class ReportManager:
         self.run_id = self.timestamp.strftime("%d-%m-%Y_%H%M%S")
         self.login_ok = None
         self.exames_eventos = []  # universo de exames vistos (necessário p/ FN/VN)
+        self.jev_eventos = []     # [EXPERIMENTO JEV] uma entrada por laudo classificado
         os.makedirs(REPORTS_DIR, exist_ok=True)
 
     def _slot(self, paciente):
@@ -81,6 +82,34 @@ class ReportManager:
             paciente=paciente, cpf="", data_exame=data_exame,
             nome_exame=nome_exame, decisao=decisao, metodo=metodo,
         )
+
+    def registrar_jev(self, *, paciente, data_exame, nome_exame, resultado, decidiu):
+        # [EXPERIMENTO JEV] Guarda a resposta do modelo ao lado da decisão das regras.
+        # `decidiu` = foi o JEV quem valeu (False no modo "comparar" e no fallback).
+        self.jev_eventos.append({
+            "paciente": paciente, "data_exame": data_exame, "nome_exame": nome_exame,
+            "decidiu": bool(decidiu),
+            **{k: resultado.get(k) for k in (
+                "decisao", "probs", "decisao_regras", "motivo_regras", "concorda", "erro",
+                "cache", "latencia_s", "modelo", "tokens_entrada", "tokens_saida",
+                "laudo_hash")},
+        })
+
+    def _resumo_jev(self):
+        ev = self.jev_eventos
+        return {
+            "laudos": len(ev),
+            "chamadas_api": sum(1 for e in ev if e["decisao"] and not e["cache"]),
+            "baixar": sum(1 for e in ev if e["decisao"] == "baixar"),
+            "ignorar": sum(1 for e in ev if e["decisao"] == "ignorar"),
+            "incerto": sum(1 for e in ev if e["decisao"] == "incerto"),
+            "sem_resposta": sum(1 for e in ev if not e["decisao"]),
+            "decididos_pelo_jev": sum(1 for e in ev if e["decidiu"]),
+            "divergencias": sum(1 for e in ev if e["concorda"] is False),
+            "tokens_entrada": sum(e["tokens_entrada"] or 0 for e in ev),
+            "tokens_saida": sum(e["tokens_saida"] or 0 for e in ev),
+            "tempo_s": round(sum(e["latencia_s"] or 0 for e in ev), 2),
+        }
 
     def registrar_alvos(self, paciente, n):
         self._slot(paciente)["alvos"] += n
@@ -200,10 +229,33 @@ class ReportManager:
                 "custo_memoria_gb_hora": FARGATE_MEM_GB_HORA,
             },
         }
+        if self.jev_eventos:  # [EXPERIMENTO JEV] ausente quando o JEV está desligado
+            payload["jev"] = {"resumo": self._resumo_jev(), "laudos": self.jev_eventos}
         path = os.path.join(TELEMETRIA_DIR, f"run_{self.run_id}.json")
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(payload, f, indent=4, ensure_ascii=False)
         return path
+
+    def _linhas_jev(self):
+        r = self._resumo_jev()
+        linhas = [
+            "",
+            "Classificação pelo JEV:",
+            f"  Laudos avaliados: {r['laudos']} ({r['chamadas_api']} chamadas à API, "
+            f"{r['tempo_s']}s, {r['tokens_entrada']} tokens de entrada)",
+            f"  Baixar: {r['baixar']} | Ignorar: {r['ignorar']} | "
+            f"Incerto: {r['incerto']} | Sem resposta: {r['sem_resposta']}",
+            f"  Decididos pelo JEV: {r['decididos_pelo_jev']} | "
+            f"pelas regras: {r['laudos'] - r['decididos_pelo_jev']}",
+            f"  Divergências JEV x regras: {r['divergencias']}"
+            + (" — conferir à mão:" if r["divergencias"] else ""),
+        ]
+        for e in self.jev_eventos:
+            if e["concorda"] is False:
+                linhas.append(
+                    f"    {e['paciente']} — {e['nome_exame']}: JEV={e['decisao']} "
+                    f"({e['probs'].get('laudo_valido')}) x regras={e['decisao_regras']}")
+        return linhas
 
     def gerar_relatorio_final(self):
         self._finalizar_timer()
@@ -238,6 +290,8 @@ class ReportManager:
                 for metodo, qtd in sorted(self.metodos_download.items())
             )
             linhas.append(f"Métodos de download usados: {metodos}")
+        if self.jev_eventos:
+            linhas += self._linhas_jev()
         linhas.append("")
         linhas.append("Quebra por paciente:")
         if not self.por_paciente:

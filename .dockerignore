@@ -29,3 +29,9 @@ README.md
 .dockerignore
 Dockerfile
 docker-compose.yml
+
+# Experimento JEV: textos e resultados locais
+jev_amostras/
+jev_resultados.jsonl
+jev_avaliacao_*.csv
+Resultado_teste_JEV.docx

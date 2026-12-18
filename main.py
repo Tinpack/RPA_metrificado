@@ -24,6 +24,7 @@ from core import (
     do_login,
     reset_para_busca,
 )
+from classificador_jev import descrever_modo  # [EXPERIMENTO JEV]
 from report_manager import ReportManager, TELEMETRIA_DIR
 from config import (
     DOWNLOAD_DIR, HISTORY_FILE, HEADLESS_MODE, IS_DOCKER, REPORTS_DIR, RESULTS_S3_URI,
@@ -158,6 +159,7 @@ def run_automation():
     report = ReportManager()
     _ativar_log_arquivo(report.run_id)  # [DIAGNÓSTICO] no-op fora do modo DEBUG_DEDUP
     _resetar_historico()                # [DIAGNÓSTICO] no-op sem RESET_HISTORICO=1
+    print(descrever_modo())             # [EXPERIMENTO JEV] quem decide a Etapa B
     report.migrar_pendentes_legados()
 
     result_data = read_patients_from_gsheets(SHEET_URL)

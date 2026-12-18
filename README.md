@@ -88,6 +88,23 @@ Os exames considerados ficam entre `EXAM_YEAR_CUTOFF` (2024) e `EXAM_YEAR_MAX` (
 
 ---
 
+### Classificação do laudo pelo JEV (experimento)
+
+Depois de abrir o laudo e **antes de baixar**, o RPA pode perguntar ao modelo JEV (API
+TypeSafe) se aquele texto é um laudo diagnóstico de mamografia/ecografia. O texto é
+anonimizado antes do envio. Configuração no `.env`:
+
+| Variável | Valor |
+|---|---|
+| `CLASSIFICADOR_LAUDO` | `regras` (padrão, sem JEV), `comparar` (JEV só é registrado) ou `jev` (JEV decide) |
+| `TYPESAFE_API_KEY` | chave da API |
+| `JEV_LIMIAR_SIM` / `JEV_LIMIAR_NAO` | probabilidade para baixar (0.7) / ignorar (0.3) |
+
+No modo `jev`, laudo sem texto, falha da API ou resposta entre os dois limiares caem nas
+regras. O relatório final lista as divergências entre JEV e regras; cada resposta fica em
+`reports/jev_resultados.jsonl` e no bloco `jev` da telemetria. Código em
+`classificador_jev.py`; teste sem portal em `testar_jev_offline.py`.
+
 ## Execução em Docker
 
 A imagem usa `mcr.microsoft.com/playwright/python:v1.60.0-jammy` como base (já vem com Chromium + libs do sistema). O container roda o `main.py` uma vez e sai — ideal para disparar via cron do host, Kubernetes CronJob, ou manualmente.

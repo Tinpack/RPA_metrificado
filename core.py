@@ -22,7 +22,9 @@ from config import (
     DEDUP_SIMILARIDADE, DEDUP_JANELA_DIAS, DEDUP_LOG_RATIO_MIN, DEBUG_DEDUP,
     EXAM_MODALIDADES_PROIBIDAS, EXAM_PROCEDIMENTOS_PROIBIDOS,
     EXAM_REPORT_RM_MARKERS, EXAM_REPORT_HEADER_DELIM, EXAM_REPORT_HEADER_MAX,
+    CLASSIFICADOR_LAUDO,
 )
+from classificador_jev import classificar_laudo  # [EXPERIMENTO JEV]
 
 
 def _hash8(texto: str) -> str:
@@ -295,6 +297,16 @@ def _laudo_tem_titulo_valido(texto: str) -> bool:
 def _laudo_eh_ressonancia(texto: str) -> bool:
     cabecalho = _cabecalho_laudo(texto)
     return any(m in cabecalho for m in EXAM_REPORT_RM_MARKERS)
+
+
+def _decisao_regras(laudo_atual: str, texto_frame: str):
+    # [EXPERIMENTO JEV] Mesma decisão da Etapa B do loop de download, sem efeitos
+    # colaterais — serve de referência para comparar com a resposta do JEV.
+    if _texto_indica_skip(laudo_atual) and not _laudo_tem_titulo_valido(texto_frame):
+        return "ignorar", "marcador (carta/procedimento)"
+    if _laudo_eh_ressonancia(laudo_atual):
+        return "ignorar", "ressonancia"
+    return "baixar", ""
 
 
 def report_should_skip(page) -> bool:
@@ -760,7 +772,40 @@ def process_patient_exams(page, context, nome_paciente: str, cpf_paciente: str, 
                 cont.locator("div[id$='_study']").click(force=True)
                 laudo_atual = esperar_laudo_carregar(page, laudo_anterior)
 
-                if _texto_indica_skip(laudo_atual):
+                # [EXPERIMENTO JEV] Etapa B pelo modelo, ANTES de qualquer download.
+                # Vai só o texto do FRAME do laudo, já estabilizado: `laudo_atual`
+                # traz junto a tela do portal (lista de pacientes) e nunca pode sair
+                # daqui. No modo "jev", uma resposta válida substitui as regras de
+                # marcador/RM abaixo; sem resposta válida (laudo vazio, API fora,
+                # incerto) elas decidem como sempre. Dedup e download não mudam.
+                texto_frame = None
+                jev_decidiu = False
+                if CLASSIFICADOR_LAUDO != "regras":
+                    texto_frame = _laudo_frame_estavel(page)
+                    dec_regras, mot_regras = _decisao_regras(laudo_atual, texto_frame)
+                    res_jev = classificar_laudo(
+                        texto_frame, nome_paciente=nome_paciente, cpf=cpf_paciente,
+                        nome_exame=name_str, decisao_regras=dec_regras,
+                        motivo_regras=mot_regras)
+                    jev_decidiu = CLASSIFICADOR_LAUDO == "jev" and res_jev["ok"]
+                    report.registrar_jev(  # [MÉTRICAS]
+                        paciente=nome_paciente, data_exame=date_text,
+                        nome_exame=name_str, resultado=res_jev, decidiu=jev_decidiu)
+                    if jev_decidiu and res_jev["decisao"] == "ignorar":
+                        print(f"    [RPA] Ignorado pelo JEV ({res_jev['motivo']}): {name_str}")
+                        write_download_history(exam_history_id)
+                        report.registrar_ignorado(nome_paciente)
+                        report.atualizar_decisao_exame(  # [MÉTRICAS]
+                            paciente=nome_paciente, data_exame=date_text,
+                            nome_exame=name_str, decisao="ignorado_jev")
+                        try:
+                            page.keyboard.press("Escape")
+                        except Exception:
+                            pass
+                        time.sleep(0.3)
+                        continue
+
+                if not jev_decidiu and _texto_indica_skip(laudo_atual):
                     # "Prezado(a) colega" / pré-op no CORPO não bastam: um exame
                     # diagnóstico válido (ecografia/mamografia) também traz essa
                     # saudação. Decide pelo TÍTULO de cada seção do laudo — se
@@ -789,7 +834,7 @@ def process_patient_exams(page, context, nome_paciente: str, cpf_paciente: str, 
 
                 # Card sem modalidade no nome pode ser ressonância: decide pelo
                 # título no cabeçalho do laudo (o termo não autoriza RM).
-                if _laudo_eh_ressonancia(laudo_atual):
+                if not jev_decidiu and _laudo_eh_ressonancia(laudo_atual):
                     print(f"    [RPA] Ignorado (laudo de ressonância magnética): {name_str}")
                     write_download_history(exam_history_id)
                     report.registrar_ignorado(nome_paciente)
@@ -806,7 +851,9 @@ def process_patient_exams(page, context, nome_paciente: str, cpf_paciente: str, 
                 # Cópia do mesmo laudo já baixado nesta run/paciente? -> pula.
                 # Compara por similaridade (data e IDs do rodapé mudam entre as
                 # cópias, e alguns nem aparecem em todas -> hash exato não serve).
-                laudo_norm = _normalizar_laudo(_laudo_frame_estavel(page))
+                if texto_frame is None:  # com o JEV ligado, já foi capturado acima
+                    texto_frame = _laudo_frame_estavel(page)
+                laudo_norm = _normalizar_laudo(texto_frame)
                 data_atual = _data_card(date_text)
                 dup_nome = None
                 dup_ratio = None

@@ -29,3 +29,8 @@ credencials.txt
 *credencial*
 *accessKeys*.csv
 *.pem
+# Experimento JEV: textos de laudo (mesmo anonimizados) e resultados ficam locais
+jev_amostras/
+jev_resultados.jsonl
+jev_avaliacao_*.csv
+Resultado_teste_JEV.docx

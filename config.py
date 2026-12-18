@@ -129,3 +129,33 @@ EXAM_REPORT_EXCLUDE_MARKERS = [
     "LOCALIZACAO PRE OPERATORIA",
     "PREZADO(A) COLEGA",
 ]
+
+# [EXPERIMENTO JEV] Classificação do laudo (Etapa B) pelo modelo JEV via API.
+# Detalhes em classificador_jev.py. Tudo por env, para não mexer no código entre runs.
+#   regras   -> original, JEV não é chamado (default: o RPA segue igual)
+#   comparar -> JEV é chamado e logado, mas a REGRA decide
+#   jev      -> JEV decide; laudo vazio, falha ou resposta incerta -> usa a regra
+CLASSIFICADOR_LAUDO = os.getenv("CLASSIFICADOR_LAUDO", "regras").strip().lower() or "regras"
+if CLASSIFICADOR_LAUDO not in ("regras", "comparar", "jev"):
+    # Erro de digitação não pode virar "regras" em silêncio: o teste sairia sem o JEV.
+    raise ValueError(f"CLASSIFICADOR_LAUDO invalido: {CLASSIFICADOR_LAUDO!r} "
+                     f"(use regras, comparar ou jev)")
+JEV_API_URL = os.getenv("JEV_API_URL", "https://api.typesafe.ai/v1/systemone")
+JEV_API_KEY = os.getenv("TYPESAFE_API_KEY", os.getenv("JEV_API_KEY", ""))
+JEV_MODEL = os.getenv("JEV_MODEL", "jev-latest")
+# A resposta do Noul é a PROBABILIDADE de "sim" (0-1). >= SIM -> baixar,
+# <= NAO -> ignorar, no meio = incerto (no modo "jev" cai nas regras).
+JEV_LIMIAR_SIM = float(os.getenv("JEV_LIMIAR_SIM", "0.7"))
+JEV_LIMIAR_NAO = float(os.getenv("JEV_LIMIAR_NAO", "0.3"))
+JEV_TIMEOUT = float(os.getenv("JEV_TIMEOUT", "15"))        # s por tentativa (normal: ~0,5)
+JEV_TENTATIVAS = max(1, int(os.getenv("JEV_TENTATIVAS", "3")))  # rede/429/5xx são repetidos
+JEV_MAX_FALHAS = max(1, int(os.getenv("JEV_MAX_FALHAS", "3")))  # seguidas -> desliga na run
+JEV_MAX_CHARS = int(os.getenv("JEV_MAX_CHARS", "6000"))
+# Não chama a API: só grava o texto anonimizado em JEV_AMOSTRAS_DIR p/ conferência.
+JEV_DRY_RUN = os.getenv("JEV_DRY_RUN", "") == "1"
+# Grava também o texto anonimizado enviado (para auditar depois).
+JEV_SALVAR_TEXTO = os.getenv("JEV_SALVAR_TEXTO", "") == "1"
+# Em REPORTS_DIR: no Docker/AWS persiste no volume e sobe ao S3 junto dos relatórios.
+JEV_LOG_FILE = os.path.abspath(
+    os.getenv("JEV_LOG_FILE", os.path.join(REPORTS_DIR, "jev_resultados.jsonl")))
+JEV_AMOSTRAS_DIR = os.path.abspath(os.getenv("JEV_AMOSTRAS_DIR", "./jev_amostras"))
